@@ -1,111 +1,75 @@
 # viquf
 
-viquf is a Python utility that inspects URLs for relative report issues and returns a precise exit code.
+Barcode check digit validator: viquf verifies product and book identifiers in a list and pinpoints likely typing errors.
 
-viquf - relative report for URLs, in Python
+## Bad codes are expensive
 
+A single mistyped digit in a product catalogue means a scan that fails at the till or an order for the wrong item. The last digit exists to catch this, yet spreadsheets import these numbers without looking.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about relative report
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/viquf/releases) and [wiki](https://github.com/gomyx/viquf/wiki)
-
-## Running it
+## Usage
 
 ```sh
-python -m viquf sample.url
+viquf 4006381333931
+viquf --column sku catalogue.csv
+viquf --complete 978030640615
 ```
 
-From code:
+The `--complete` form computes the missing final digit.
 
-```python
-from main import run
+## Supported schemes
 
-code = run(["--fail-fast", "sample.url"])
-raise SystemExit(code)
-```
+| Scheme | Length | Weights |
+|---|---|---|
+| EAN-13 | 13 | alternating 1 and 3 |
+| UPC-A | 12 | alternating 3 and 1 |
+| EAN-8 | 8 | alternating 3 and 1 |
+| ISBN-10 | 10 | 10 down to 1, modulo 11 |
+| GTIN-14 | 14 | alternating 3 and 1 |
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## Error hints
 
-## Motivation
+When a check fails, viquf tries single digit substitutions and adjacent swaps and lists the candidates that would pass. There are always several, so none is applied automatically. If a second file of known codes is supplied with `--catalogue`, candidates present in it are listed first, which usually identifies the intended one.
 
-It is easy to assume this is solved. It is not: the WHATWG URL standard and RFC 3986 parse some inputs differently, while internationalized domain names are compared in punycode form.
+## Spreadsheet damage
 
-## Getting it
+Spreadsheets drop leading zeros and turn long numbers into scientific notation. Both are detected. A twelve digit value that validates after restoring a zero is reported as such, while a value in exponent form is unrecoverable and labelled that way.
 
-```sh
-pip install git+https://github.com/gomyx/viquf
-```
+## What passing means
 
-Single file, standard library only. Works on Python 3.10 or newer.
+A valid checksum says the number is well formed, not that it is assigned to any product. Some transpositions also pass, specifically swaps of neighbouring digits that differ by five. The documentation says this so that nobody treats the check as proof.
 
-## What it catches
+## Prefixes
 
-- A path of /a/../b normalizes to /b, which some proxies skip.
-- Query parameter order is not significant to most servers but breaks naive caching.
-- Default ports (80, 443) are usually dropped in canonical form.
+The leading digits indicate the numbering organisation and not the country of manufacture. The tool reports the organisation and flags prefixes reserved for in-store use, which should not appear in a supplier feed.
 
-## Flags
+## Output and status
 
-| Option | Effect |
-|---|---|
-| `--write` | save a repaired copy as <input>.fixed |
-| `--limit N` | inspect at most N URLs |
-| `-` | read from stdin |
+Results are written as CSV with the original row number, value, scheme and verdict. The exit status is 0 if all codes pass, 1 if any fail and 2 if the column is missing.
 
-## Known gaps
+## Converting
 
-Only the common dialects are covered; exotic ones are reported as unknown.
+`--to-isbn13` converts old book numbers by adding the 978 prefix and recomputing the digit, and the reverse works only for that prefix.
 
-## Questions
+## Installing
 
-**How big can inputs be?**
-Inputs are processed URL by URL, so size is bounded by disk, not memory.
+A single script, no dependencies, no network.
 
-**Is the ordering deterministic?**
-Findings are ordered by position, then by rule name.
+## Batch hints
 
-**Does it work in pipelines?**
-That is the main use. Check the exit code, or parse the ndjson.
+For a large file, the summary shows which kinds of error are most common. Many failures of one kind usually point at a single import step and not at individual typing, for instance every code from one supplier missing its first digit.
 
-**Will it modify my URLs?**
-No. `--write` creates a separate file and leaves the original alone.
+## Barcode images
 
+The tool reads text only. Scan labels with a reader or a phone and pass the resulting strings in.
 
-## Helping out
+## Whitespace and hyphens
 
-Bug reports with a tiny reproducing URL get fixed first.
+Spaces and hyphens commonly found in printed book numbers are removed before checking, and the original form is preserved in the output. Other characters cause the value to be rejected with its position. A final X is accepted only for ten character book numbers, where it stands for the value ten.
 
-## Notes on URLs
+## Duplicates
 
-The WHATWG URL standard and RFC 3986 parse some inputs differently. Internationalized domain names are compared in punycode form. A path of /a/../b normalizes to /b, which some proxies skip. Query parameter order is not significant to most servers but breaks naive caching. Default ports (80, 443) are usually dropped in canonical form. Percent-encoding is case-insensitive in hex digits but many tools compare bytes.
+Repeated codes within a column are reported even when valid, because two products sharing one barcode cause trouble at the register.
 
-## Sample output
+## Speed
 
-```
-viquf [pass] URL #1: the WHATWG URL standard and RFC 3986 parse some inputs diffe
-viquf [repair] URL #2: internationalized domain names are compared in punycode form
-viquf [note] URL #3: a path of /a/../b normalizes to /b, which some proxies skip
-viquf [pass] URL #4: query parameter order is not significant to most servers but
-viquf [note] URL #5: default ports (80, 443) are usually dropped in canonical for
-viquf [pass] URL #6: percent-encoding is case-insensitive in hex digits but many 
-viquf [note] URL #7: the WHATWG URL standard and RFC 3986 parse some inputs diffe
-viquf [note] URL #8: internationalized domain names are compared in punycode form
-viquf [pass] URL #9: a path of /a/../b normalizes to /b, which some proxies skip
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Output is ordered and reproducible. Strict by default, with flags to loosen. Findings go to stdout, diagnostics to stderr.
-
-## History
-
-- v0.1.0: initial tagged release.
+A catalogue of a million rows is checked in a few seconds with constant memory apart from the duplicate set.
